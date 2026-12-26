@@ -41,7 +41,7 @@ jobs:
             grep -nE 'error:|Undefined symbols|referenced from|duplicate symbol|ld: |No such file' build.log | head -40 || true
             exit 1
           fi
-          DYLIB=$(find .theos -name 'CalculatorHistory.dylib' -type f | head -1)
+          DYLIB=$(find .theos/obj -path '*/CalculatorHistory.dylib' -type f ! -path '*/.dSYM/*' | head -1)
           test -n "$DYLIB" && test -f "$DYLIB"
           echo "DYLIB=$DYLIB" >> "$GITHUB_ENV"
           lipo -info "$DYLIB"

@@ -1,0 +1,92 @@
+name: Build CalculatorHistory
+
+run-name: minis-cloud-v1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Theos dependencies
+        run: brew install ldid dpkg xz perl || true
+
+      - name: Install Theos and iPhoneOS 14.5 SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          export THEOS="$HOME/theos"
+          "$THEOS/bin/update-theos"
+          mkdir -p "$THEOS/sdks"
+          gh release download -R theos/sdks -p 'iPhoneOS14.5.sdk.tar.xz' -D /tmp
+          tar -xJf /tmp/iPhoneOS14.5.sdk.tar.xz -C "$THEOS/sdks"
+          ln -sf "$THEOS/sdks/iPhoneOS14.5.sdk" "$THEOS/sdks/iPhoneOS14.0.sdk"
+          test -f "$THEOS/sdks/iPhoneOS14.5.sdk/System/Library/Frameworks/UIKit.framework/UIKit.tbd"
+
+      - name: Build with Theos
+        run: |
+          set -o pipefail
+          export THEOS="$HOME/theos"
+          make clean || true
+          if ! make 2>&1 | tee build.log; then
+            echo '=== BUILD FAILED ==='
+            grep -nE 'error:|Undefined symbols|referenced from|duplicate symbol|ld: |No such file' build.log | head -40 || true
+            exit 1
+          fi
+          DYLIB=$(find .theos -name 'CalculatorHistory.dylib' -type f | head -1)
+          test -n "$DYLIB" && test -f "$DYLIB"
+          echo "DYLIB=$DYLIB" >> "$GITHUB_ENV"
+          lipo -info "$DYLIB"
+
+      - name: Sign slices and validate
+        run: |
+          set -euo pipefail
+          for ARCH in arm64 arm64e; do
+            lipo -thin "$ARCH" "$DYLIB" -output "$DYLIB.$ARCH"
+            ldid -S "$DYLIB.$ARCH"
+          done
+          lipo -create "$DYLIB.arm64" "$DYLIB.arm64e" -output "$DYLIB.fat"
+          mv "$DYLIB.fat" "$DYLIB"
+          lipo -info "$DYLIB" | grep -q arm64e
+          COUNT=$(strings "$DYLIB" | grep -Eic 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder' || true)
+          echo "forbidden selector count=$COUNT"
+          test "$COUNT" -eq 0
+
+      - name: Package roothide deb
+        run: |
+          set -euo pipefail
+          STAGE=stage
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/DEBIAN" "$STAGE/var/jb/usr/lib/TweakInject" packages
+          cp "$DYLIB" "$STAGE/var/jb/usr/lib/TweakInject/CalculatorHistory.dylib"
+          cp CalculatorHistory.plist "$STAGE/var/jb/usr/lib/TweakInject/CalculatorHistory.plist"
+          cp control "$STAGE/DEBIAN/control"
+          chmod 0755 "$STAGE/DEBIAN"
+          OUT="packages/CalculatorHistory_1.0.0_iphoneos-arm64.deb"
+          dpkg-deb --root-owner-group -Zgzip -z9 -b "$STAGE" "$OUT"
+          ar -t "$OUT"
+          dpkg-deb -I "$OUT"
+          dpkg-deb -c "$OUT"
+          test "$(ar -t "$OUT" | tr '\n' ' ')" = 'debian-binary control.tar.gz data.tar.gz '
+
+      - name: Upload deb
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalculatorHistory-deb
+          path: packages/*.deb
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.0.0 packages/*.deb --title 'CalculatorHistory v1.0.0' --notes 'roothide build; arm64 + arm64e; install manually and respring.' || gh release upload v1.0.0 packages/*.deb --clobber

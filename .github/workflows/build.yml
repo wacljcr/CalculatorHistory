@@ -41,20 +41,24 @@ jobs:
             grep -nE 'error:|Undefined symbols|referenced from|duplicate symbol|ld: |No such file' build.log | head -40 || true
             exit 1
           fi
-          DYLIB=$(find .theos/obj -path '*/CalculatorHistory.dylib' -type f ! -path '*/.dSYM/*' | head -1)
-          test -n "$DYLIB" && test -f "$DYLIB"
-          echo "DYLIB=$DYLIB" >> "$GITHUB_ENV"
-          lipo -info "$DYLIB"
+          DYLIB_ARM64=$(find .theos/obj/arm64 -type f -name 'CalculatorHistory.dylib' ! -path '*.dSYM/*' | head -1)
+          DYLIB_ARM64E=$(find .theos/obj/arm64e -type f -name 'CalculatorHistory.dylib' ! -path '*.dSYM/*' | head -1)
+          test -n "$DYLIB_ARM64" && test -f "$DYLIB_ARM64"
+          test -n "$DYLIB_ARM64E" && test -f "$DYLIB_ARM64E"
+          echo "DYLIB_ARM64=$DYLIB_ARM64" >> "$GITHUB_ENV"
+          echo "DYLIB_ARM64E=$DYLIB_ARM64E" >> "$GITHUB_ENV"
+          echo "DYLIB=.theos/CalculatorHistory.fat.dylib" >> "$GITHUB_ENV"
+          lipo -info "$DYLIB_ARM64"
+          lipo -info "$DYLIB_ARM64E"
 
       - name: Sign slices and validate
         run: |
           set -euo pipefail
-          for ARCH in arm64 arm64e; do
-            lipo -thin "$ARCH" "$DYLIB" -output "$DYLIB.$ARCH"
-            ldid -S "$DYLIB.$ARCH"
-          done
-          lipo -create "$DYLIB.arm64" "$DYLIB.arm64e" -output "$DYLIB.fat"
-          mv "$DYLIB.fat" "$DYLIB"
+          ldid -S "$DYLIB_ARM64"
+          ldid -S "$DYLIB_ARM64E"
+          mkdir -p .theos
+          lipo -create "$DYLIB_ARM64" "$DYLIB_ARM64E" -output "$DYLIB"
+          lipo -info "$DYLIB"
           lipo -info "$DYLIB" | grep -q arm64e
           COUNT=$(strings "$DYLIB" | grep -Eic 'becomeFirstResponder|resignFirstResponder|canBecomeFirstResponder' || true)
           echo "forbidden selector count=$COUNT"

@@ -41,8 +41,8 @@ jobs:
             grep -nE 'error:|Undefined symbols|referenced from|duplicate symbol|ld: |No such file' build.log | head -40 || true
             exit 1
           fi
-          DYLIB_ARM64=$(find .theos/obj -type f -name 'CalculatorHistory.dylib' ! -path '*/.dSYM/*' | rg '/arm64/' | head -1)
-          DYLIB_ARM64E=$(find .theos/obj -type f -name 'CalculatorHistory.dylib' ! -path '*/.dSYM/*' | rg '/arm64e/' | head -1)
+          DYLIB_ARM64=.theos/obj/debug/arm64/CalculatorHistory.dylib
+          DYLIB_ARM64E=.theos/obj/debug/arm64e/CalculatorHistory.dylib
           test -n "$DYLIB_ARM64" && test -f "$DYLIB_ARM64"
           test -n "$DYLIB_ARM64E" && test -f "$DYLIB_ARM64E"
           echo "DYLIB_ARM64=$DYLIB_ARM64" >> "$GITHUB_ENV"
